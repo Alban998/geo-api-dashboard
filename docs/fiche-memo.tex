@@ -1,0 +1,117 @@
+% !TEX TS-program = pdflatex
+% Fiche mémo — Geo API Dashboard
+% Date: 2026-04-28
+
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage{microtype}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
+
+\definecolor{codebg}{RGB}{248,248,248}
+\definecolor{codeframe}{RGB}{220,220,220}
+\lstdefinestyle{memo}{
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  basicstyle=\ttfamily\footnotesize,
+  showstringspaces=false,
+  breaklines=true,
+  columns=fullflexible,
+  tabsize=2
+}
+\lstset{style=memo}
+
+\title{Fiche mémo — API géospatiale \& Dashboard (FastAPI + Next.js)}
+\date{28 avril 2026}
+\author{}
+
+\begin{document}
+\maketitle
+\vspace{-1.2em}
+
+\section*{Règle n°1 (Windows) : le bon dossier}
+\textbf{Toujours exécuter les commandes depuis la racine} du monorepo (là où il y a \texttt{package.json}).
+Les scripts root font les \texttt{cd backend} / \texttt{cd frontend} pour toi.
+
+\section*{Commandes essentielles}
+
+\subsection*{Backend (FastAPI)}
+\begin{lstlisting}[language=bash]
+# Installer (dans l'environnement Python actif)
+npm run backend:install
+
+# Lancer l'API (port 8000)
+npm run backend:dev
+
+# Ping health (API deja lancee)
+npm run backend:health
+\end{lstlisting}
+
+URLs utiles :
+\begin{itemize}[leftmargin=1.2em]
+  \item Health : \url{http://127.0.0.1:8000/health}
+  \item Swagger : \url{http://127.0.0.1:8000/docs}
+  \item Endpoint principal : \texttt{POST /api/v1/indices/stats}
+\end{itemize}
+
+\subsection*{Frontend (Next.js)}
+\begin{lstlisting}[language=bash]
+# Installer deps
+npm run frontend:install
+
+# Lancer (port 3000)
+npm run frontend:dev
+\end{lstlisting}
+
+UI : \url{http://localhost:3000}
+
+\subsection*{Env vars}
+\begin{itemize}[leftmargin=1.2em]
+  \item Frontend : \texttt{NEXT\_PUBLIC\_API\_BASE\_URL=http://127.0.0.1:8000}
+  \item Backend (option) : \texttt{CORS\_ALLOW\_ORIGINS=http://localhost:3000}
+\end{itemize}
+
+\section*{API : payload attendue (multipart)}
+Le frontend envoie un \textbf{multipart/form-data} avec :
+\begin{itemize}[leftmargin=1.2em]
+  \item \texttt{file} : GeoTIFF
+  \item \texttt{index} : \texttt{ndvi|ndwi|ndbi|evi}
+  \item \texttt{band\_map\_json} : JSON, indices de bandes \textbf{1-based}
+  \item \texttt{aoi\_geojson} : optionnel (dans le même CRS que le raster)
+\end{itemize}
+
+\section*{Debug rapide : la checklist}
+\begin{enumerate}[leftmargin=1.2em]
+  \item \textbf{CWD} : suis-je à la racine du repo ? (sinon scripts/paths cassent)
+  \item \textbf{Env Python} : conda/venv activé ? (sinon \texttt{rasterio} introuvable)
+  \item \textbf{Ports} : backend 8000, frontend 3000
+  \item \textbf{Endpoint} : \texttt{/health} (pas \texttt{/api/v1/health})
+  \item \textbf{422} : champ manquant (souvent \texttt{band\_map\_json} ou \texttt{file})
+  \item \textbf{CORS} : si erreur navigateur, vérifier origines autorisées
+  \item \textbf{CRS AOI} : AOI doit être dans le CRS du raster (sinon masque faux)
+\end{enumerate}
+
+\section*{Erreurs fréquentes (symptôme \textrightarrow\ solution)}
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{ImportError / ModuleNotFoundError} \textrightarrow\ lancer via \texttt{npm run backend:dev} ou depuis \texttt{backend/}
+  \item \textbf{422 Unprocessable Entity} \textrightarrow\ vérifier noms exacts des champs multipart
+  \item \textbf{CORS blocked} \textrightarrow\ activer CORS côté backend pour \url{http://localhost:3000}
+  \item \textbf{Leaflet carte blanche} \textrightarrow\ CSS Leaflet importée + container avec hauteur
+\end{itemize}
+
+\section*{Compiler cette fiche (PDF)}
+\begin{lstlisting}[language=bash]
+pdflatex -interaction=nonstopmode -halt-on-error docs/fiche-memo.tex
+\end{lstlisting}
+
+\end{document}

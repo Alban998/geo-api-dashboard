@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Env files
+.env
+
+# Node / Next
+node_modules/
+.next/
+out/
+
+# LaTeX (docs)
+docs/*.aux
+docs/*.log
+docs/*.toc
+docs/*.out
+docs/*.pdf
+
+# OS
+.DS_Store
+Thumbs.db

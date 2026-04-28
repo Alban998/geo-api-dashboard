@@ -1,0 +1,593 @@
+% !TEX TS-program = pdflatex
+% Cours LaTeX — Geo API Dashboard
+% Date: 2026-04-28
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage{microtype}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{bookmark}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!50!black,
+  citecolor=blue!50!black
+}
+
+% Listings (code blocks)
+\definecolor{codebg}{RGB}{248,248,248}
+\definecolor{codeframe}{RGB}{220,220,220}
+\definecolor{codekw}{RGB}{0,92,171}
+\definecolor{codestr}{RGB}{163,21,21}
+\definecolor{codecom}{RGB}{0,128,0}
+
+\lstdefinestyle{copilotcourse}{
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecom},
+  stringstyle=\color{codestr},
+  showstringspaces=false,
+  breaklines=true,
+  columns=fullflexible,
+  upquote=true,
+  tabsize=2,
+  xleftmargin=0.5em,
+  xrightmargin=0.5em
+}
+
+% Some MiKTeX setups don't ship all language definitions for listings.
+% Define minimal languages we use (JavaScript + json) to keep compilation robust.
+\lstdefinelanguage{JavaScript}{
+  morekeywords={const,let,var,function,return,if,else,for,while,do,break,continue,
+    switch,case,default,try,catch,finally,throw,new,this,class,extends,super,
+    import,from,export,as,async,await,typeof,instanceof,in,of},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]',
+  morestring=[b]",
+}
+
+\lstdefinelanguage{json}{
+  morestring=[b]",
+  keywords={true,false,null},
+  sensitive=true,
+}
+\lstset{style=copilotcourse}
+
+\title{Cours complet — API géospatiale \& Dashboard (FastAPI + Next.js)}
+\author{Support de cours (autonomie projet)}
+\date{28 avril 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Ce document est un cours (très) détaillé pour te rendre autonome sur un projet \emph{API géospatiale + dashboard}.
+L’objectif est de comprendre \textbf{comment initialiser} un projet de bout en bout, \textbf{pourquoi} la structure est organisée ainsi, et \textbf{comment coder} progressivement les modules clés :
+backend FastAPI (upload GeoTIFF, calcul d’indices NDVI/NDWI/NDBI/EVI, stats, preview), frontend Next.js (dashboard, carte Leaflet, upload, choix d’indice), et glue (client API, CORS, scripts de lancement).
+
+Le cours est orienté pratique : architecture, conventions, commandes, et exercices guidés.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Compiler ce document (PDF)}
+
+Ce cours est écrit en LaTeX. Pour générer un PDF :
+
+\subsection{Option 1 — VS Code (recommandé)}
+
+\begin{enumerate}
+  \item Installer une distribution LaTeX : \textbf{MiKTeX} (Windows) ou \textbf{TeX Live}.
+  \item Installer l’extension VS Code \textbf{LaTeX Workshop}.
+  \item Ouvrir ce fichier \texttt{docs/cours-geo-api-dashboard.tex} puis lancer \emph{Build LaTeX project}.
+\end{enumerate}
+
+\subsection{Option 2 — Ligne de commande}
+
+Depuis la racine du repo :
+
+\begin{lstlisting}[language=bash,caption={Compiler avec pdflatex}]
+pdflatex -interaction=nonstopmode -halt-on-error docs/cours-geo-api-dashboard.tex
+pdflatex -interaction=nonstopmode -halt-on-error docs/cours-geo-api-dashboard.tex
+\end{lstlisting}
+
+Le second passage est utile pour la table des matières et les liens.
+
+\section{Objectif, périmètre et mental model}
+
+\subsection{Ce que tu construis}
+Tu construis deux applications qui travaillent ensemble :
+
+\begin{enumerate}[label=\textbf{\arabic*.}]
+  \item \textbf{Backend FastAPI} : reçoit un fichier raster (GeoTIFF), calcule un indice (NDVI, NDWI, NDBI, EVI), applique éventuellement une zone d’intérêt (AOI), puis renvoie :
+  \begin{itemize}
+    \item des \textbf{statistiques} (min/max/moyenne/écart-type, etc.),
+    \item une \textbf{preview image} (PNG encodé en base64) pour visualiser rapidement le résultat.
+  \end{itemize}
+  \item \textbf{Frontend Next.js} : une page unique (dashboard) avec une carte, un panneau d’analyse (upload + choix d’indice + saisie du mapping des bandes), et un affichage des résultats (preview + stats).
+\end{enumerate}
+
+\subsection{Pourquoi une structure monorepo}
+Un monorepo regroupe frontend et backend au même endroit.
+Avantages :
+
+\begin{itemize}
+  \item une seule racine Git (plus simple à versionner),
+  \item documentation centralisée,\newline
+  \item scripts de lancement au root pour éviter l’erreur classique : \emph{lancer une commande dans le mauvais dossier}.
+\end{itemize}
+
+\subsection{Flux de données (du clic au résultat)}
+La séquence « utilisateur » typique :
+
+\begin{enumerate}
+  \item L’utilisateur sélectionne un GeoTIFF.
+  \item Il choisit l’indice (NDVI/NDWI/NDBI/EVI).
+  \item Il fournit un \texttt{band\_map} (ex: \texttt{\{"red": 4, "nir": 5\}}).
+  \item Le frontend envoie un \textbf{POST multipart/form-data} vers l’API.
+  \item Le backend lit le raster, calcule l’indice, calcule des stats, produit une preview PNG.
+  \item Le backend répond en JSON (stats + preview base64).
+  \item Le frontend affiche stats et preview.
+\end{enumerate}
+
+\section{Arborescence et rôles des dossiers}
+
+Dans le monorepo, tu trouveras typiquement :
+
+\begin{lstlisting}[language=bash,caption={Arborescence typique monorepo}]
+geo-api-dashboard/
+  package.json
+  README.md
+  backend/
+    requirements.txt
+    app/
+      main.py
+      models.py
+      api/
+      core/
+      services/
+  frontend/
+    package.json
+    src/
+      app/
+      components/
+      lib/
+\end{lstlisting}
+\subsection{Repères dans \emph{ton} repo actuel (ce que tu as déjà)}
+
+Dans le projet fourni, tu peux te repérer rapidement comme suit :
+
+\begin{itemize}
+  \item \textbf{Scripts root} : \texttt{package.json} à la racine contient \texttt{frontend:*} et \texttt{backend:*}.
+  \item \textbf{Backend} :\newline
+  \texttt{backend/app/main.py} (création de l’app, routers, CORS),\newline
+  \texttt{backend/app/api/health.py} (endpoint \texttt{GET /health}),\newline
+  \texttt{backend/app/api/indices.py} (endpoint \texttt{POST /api/v1/indices/stats}),\newline
+  \texttt{backend/app/services/} (lecture raster, calcul indices, stats, preview).
+  \item \textbf{Frontend} :\newline
+  \texttt{frontend/src/app/page.tsx} (dashboard 1 page),\newline
+  \texttt{frontend/src/components/MapPanel.tsx} (Leaflet + affichage carte),\newline
+  \texttt{frontend/src/lib/geoApi.ts} (client API : envoi multipart vers l’API).
+\end{itemize}
+
+\paragraph{Note sur \texttt{backend:health}.}
+Le script \texttt{npm run backend:health} utilise \texttt{node -e "fetch(...)"}.
+Cela nécessite une version Node.js où \texttt{fetch} est disponible nativement (Node \textbf{18+} recommandé).
+
+\subsection{Principe d’architecture backend}
+Une structure fréquente en FastAPI :
+
+\begin{itemize}
+  \item \textbf{app/main.py} : crée l’application FastAPI, branche les routers, configure CORS.
+  \item \textbf{app/api/} : endpoints / routes (par thème : indices, health, etc.).
+  \item \textbf{app/services/} : la logique « métier » (calculs indices, lecture raster, stats, preview).
+  \item \textbf{app/models.py} : modèles Pydantic pour les réponses (et éventuellement requêtes).
+  \item \textbf{app/core/} : config, variables d’env, settings.
+\end{itemize}
+
+\subsection{Principe d’architecture frontend}
+Avec Next.js (App Router) :
+
+\begin{itemize}
+  \item \textbf{src/app/page.tsx} : page dashboard.
+  \item \textbf{src/components/} : composants UI (ex: carte).
+  \item \textbf{src/lib/} : client API, helpers.
+\end{itemize}
+
+\section{Initialiser le projet toi-même (depuis zéro)}
+
+Cette section te donne un chemin « from scratch ».\newline
+\textbf{Note importante Windows} : le point qui casse le plus souvent, c’est le \emph{working directory}.
+Décide dès le début : \textbf{toutes les commandes sont lancées depuis la racine} et tu exposes des scripts au root.
+
+\subsection{1) Créer un dépôt}
+
+\begin{lstlisting}[language=bash,caption={Initialisation Git + structure de base}]
+mkdir geo-api-dashboard
+cd geo-api-dashboard
+
+git init
+
+mkdir backend
+mkdir frontend
+\end{lstlisting}
+
+\subsection{2) Initialiser le root Node (scripts)}
+
+But : avoir un \texttt{package.json} au root qui agit comme \emph{orchestrateur}.
+
+\begin{lstlisting}[language=bash,caption={Créer un package.json minimal au root}]
+npm init -y
+\end{lstlisting}
+
+Ensuite, tu édites \texttt{package.json} et tu ajoutes des scripts qui \emph{cd} vers chaque sous-projet.
+Exemple :
+
+\begin{lstlisting}[language=json,caption={Exemple scripts root}]
+{
+  "private": true,
+  "scripts": {
+    "backend:dev": "cd backend && python -m uvicorn app.main:app --reload --port 8000",
+    "frontend:dev": "cd frontend && npm run dev"
+  }
+}
+\end{lstlisting}
+
+\subsection{3) Initialiser le backend (FastAPI)}
+
+\subsubsection{3.1) Environnement Python}
+Deux approches :
+
+\begin{itemize}
+  \item \textbf{Conda} (souvent le plus simple pour \texttt{rasterio}/GDAL sous Windows)
+  \item \textbf{venv + pip} (fonctionne si les wheels sont disponibles)
+\end{itemize}
+
+\paragraph{Approche conda (recommandée si tu galères avec rasterio).}
+
+\begin{lstlisting}[language=bash,caption={Créer env conda}]
+conda create -n geoapi python=3.11 -y
+conda activate geoapi
+conda install -c conda-forge rasterio numpy -y
+pip install fastapi uvicorn[standard] python-multipart pillow
+\end{lstlisting}
+
+\paragraph{Approche venv + pip.}
+
+\begin{lstlisting}[language=bash,caption={Créer venv}]
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+\end{lstlisting}
+
+\subsubsection{3.2) Fichiers minimum}
+Un backend minimal (sans logique geo) :
+
+\begin{lstlisting}[language=python,caption={backend/app/main.py minimal}]
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+\end{lstlisting}
+
+Puis tu lances :
+
+\begin{lstlisting}[language=bash,caption={Lancer uvicorn}]
+cd backend
+python -m uvicorn app.main:app --reload --port 8000
+\end{lstlisting}
+
+Tu vérifies : \url{http://127.0.0.1:8000/health}
+
+\subsection{4) Initialiser le frontend (Next.js)}
+
+\begin{lstlisting}[language=bash,caption={Créer le frontend Next.js}]
+cd frontend
+npx create-next-app@latest .
+\end{lstlisting}
+
+Choisis TypeScript, App Router, ESLint.
+
+\subsubsection{4.1) Installer Leaflet}
+
+\begin{lstlisting}[language=bash,caption={Installer Leaflet + React Leaflet}]
+npm install leaflet react-leaflet
+npm install -D @types/leaflet
+\end{lstlisting}
+
+\subsubsection{4.2) Règle d’or App Router}
+Les composants qui dépendent du navigateur (Leaflet utilise \texttt{window}) doivent être des \textbf{Client Components}.
+Concrètement : ajoute \texttt{"use client"} en haut du composant carte.
+
+\section{Backend FastAPI : comprendre et faire évoluer tes modules}
+
+\subsection{Routage, versioning, et organisation}
+
+Une API sérieuse évite d’avoir tous les endpoints dans \texttt{main.py}.
+On utilise des routers :
+
+\begin{lstlisting}[language=python,caption={Exemple router versionné}]
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/api/v1/indices", tags=["indices"])
+
+@router.get("/ping")
+def ping():
+    return {"ok": True}
+\end{lstlisting}
+
+Puis dans \texttt{main.py} :
+
+\begin{lstlisting}[language=python,caption={Brancher le router dans l'app}]
+from fastapi import FastAPI
+from app.api import indices
+
+app = FastAPI()
+app.include_router(indices.router)
+\end{lstlisting}
+
+\subsection{Multipart/form-data (upload GeoTIFF)}
+
+Pourquoi multipart ? Parce qu’on veut envoyer :
+
+\begin{itemize}
+  \item un fichier binaire (GeoTIFF),
+  \item des champs texte : index, band mapping JSON, AOI (optionnelle).
+\end{itemize}
+
+FastAPI reçoit le fichier avec \texttt{UploadFile} et les champs avec \texttt{Form(...)}.
+
+\begin{lstlisting}[language=python,caption={Signature typique endpoint upload}]
+from fastapi import APIRouter, UploadFile, File, Form
+
+router = APIRouter(prefix="/api/v1/indices")
+
+@router.post("/stats")
+async def indices_stats(
+    file: UploadFile = File(...),
+    index: str = Form(...),
+    band_map_json: str = Form(...),
+    aoi_geojson: str | None = Form(None),
+):
+    ...
+\end{lstlisting}
+
+\subsection{Band mapping : concept clé}
+Les indices ont besoin de bandes spécifiques (red, nir, green, swir, etc.).
+Le problème : selon le capteur, les numéros de bande changent.
+
+Tu peux donc :
+
+\begin{itemize}
+  \item soit exiger un \texttt{band\_map} fourni par l’utilisateur,
+  \item soit offrir des \textbf{presets} (Sentinel-2, Landsat-8/9, etc.).
+\end{itemize}
+
+\paragraph{Convention importante} : dans beaucoup d’outils raster, les bandes sont 1-based (band 1, band 2, ...).
+Rester cohérent sur cette convention évite des bugs très pénibles.
+
+\subsection{Formules d’indices (rappel)}
+On note $NIR$, $RED$, $GREEN$, $SWIR$ des matrices de pixels.
+
+\begin{itemize}
+  \item NDVI : $(NIR - RED) / (NIR + RED)$
+  \item NDWI (forme courante) : $(GREEN - NIR) / (GREEN + NIR)$
+  \item NDBI : $(SWIR - NIR) / (SWIR + NIR)$
+  \item EVI : $2.5 * (NIR - RED) / (NIR + 6*RED - 7.5*BLUE + 1)$
+\end{itemize}
+
+\textbf{Point d’attention} : division par zéro, pixels nodata, NaN.
+
+\subsection{AOI (Area Of Interest) : le piège du CRS}
+Une AOI (polygone) te permet de calculer les stats uniquement sur une zone.
+Piège classique : l’AOI peut être en WGS84 (lon/lat) alors que le raster est en projection (UTM).
+
+Stratégies :
+
+\begin{itemize}
+  \item \textbf{simple} : exiger que l’AOI soit déjà dans le même CRS que le raster.
+  \item \textbf{robuste} : détecter CRS raster + reprojeter l’AOI (nécessite shapely/pyproj).
+\end{itemize}
+
+\subsection{Preview image : pourquoi une normalisation}
+L’indice est souvent dans $[-1, 1]$.
+Pour produire un PNG :
+
+\begin{enumerate}
+  \item clip/normalise : $v \mapsto \frac{v - v_{min}}{v_{max}-v_{min}}$,
+  \item mappe en 0..255,
+  \item encode en PNG.
+\end{enumerate}
+
+Tu peux choisir une preview grayscale (simple) ou une colormap (plus lisible).
+
+\subsection{CORS : comprendre le symptôme}
+Symptôme : le frontend appelle l’API, mais le navigateur bloque avec une erreur CORS.
+Cause : navigateur impose une politique de même origine.
+Solution : autoriser l’origine du frontend (ex: \url{http://localhost:3000}).
+
+\begin{lstlisting}[language=python,caption={CORS middleware FastAPI}]
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"] ,
+    allow_headers=["*"] ,
+)
+\end{lstlisting}
+
+\section{Frontend Next.js : construire un dashboard propre}
+
+\subsection{Séparer UI, logique et API client}
+Un pattern simple :
+
+\begin{itemize}
+  \item Page : orchestre l’état (fichier sélectionné, index, band map, résultat).
+  \item Composant carte : rend Leaflet (et éventuellement AOI).
+  \item Client API : encapsule les appels fetch (FormData, base URL env).
+\end{itemize}
+
+\subsection{Variables d’environnement côté Next}
+Les variables exposées au navigateur doivent commencer par \texttt{NEXT\_PUBLIC\_}.
+Exemple :
+
+\begin{lstlisting}[language=bash,caption={Exemple .env.local}]
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+\end{lstlisting}
+
+\subsection{Construire un appel multipart avec FormData}
+
+\begin{lstlisting}[language=JavaScript,caption={Pseudo-code fetch multipart}]
+const fd = new FormData();
+fd.append('file', file);
+fd.append('index', index);
+fd.append('band_map_json', JSON.stringify(bandMap));
+if (aoiGeoJson) fd.append('aoi_geojson', aoiGeoJson);
+
+const res = await fetch(`${baseUrl}/api/v1/indices/stats`, {
+  method: 'POST',
+  body: fd,
+});
+\end{lstlisting}
+
+\textbf{Piège} : ne pas définir manuellement le header \texttt{Content-Type} : le navigateur doit gérer le boundary.
+
+\subsection{Leaflet : contraintes pratiques}
+
+\begin{itemize}
+  \item Leaflet a besoin du DOM (donc Client Component).
+  \item Il faut importer la CSS Leaflet (sinon tuiles/markers cassés).
+  \item On doit fixer une hauteur au container (sinon la carte n’apparaît pas).
+\end{itemize}
+
+\section{Scripts de lancement au root : rendre l’exécution idiot-proof}
+
+Pourquoi c’est important : 80\% des erreurs en TP viennent d’un \emph{cd} oublié.
+Les scripts root sont un « garde-fou ».
+
+\subsection{Exemples de scripts}
+
+\begin{itemize}
+  \item \texttt{backend:dev} : lance uvicorn depuis \texttt{backend/}
+  \item \texttt{frontend:dev} : lance Next depuis \texttt{frontend/}
+  \item \texttt{backend:health} : ping HTTP sur \texttt{/health}
+\end{itemize}
+
+\section{Débogage : erreurs fréquentes et méthode}
+
+\subsection{Méthode (checklist)}
+
+\begin{enumerate}
+  \item \textbf{Où suis-je ?} (working directory)
+  \item \textbf{Quel environnement ?} (python/conda/venv activé)
+  \item \textbf{Quel port ?} (8000 backend, 3000 frontend)
+  \item \textbf{Quel endpoint ?} (/health vs /api/v1/...)
+  \item \textbf{Quelle payload ?} (multipart, champs requis)
+\end{enumerate}
+
+\subsection{Backend ne démarre pas (ImportError)}
+Souvent : mauvais module (\texttt{app.main} introuvable) car tu lances uvicorn depuis un mauvais dossier.
+Solution :
+
+\begin{itemize}
+  \item lancer depuis \texttt{backend/}, ou
+  \item utiliser un script root qui fait \texttt{cd backend}.
+\end{itemize}
+
+\subsection{Erreur 422 Unprocessable Entity}
+FastAPI renvoie 422 quand un champ Form/File requis manque.
+Actions :
+
+\begin{itemize}
+  \item vérifier les clés exactes (file, index, band\_map\_json, ...),
+  \item vérifier que la requête est multipart,
+  \item regarder la réponse JSON (détails des champs manquants).
+\end{itemize}
+
+\subsection{CORS}
+Si c’est CORS, l’API peut répondre correctement mais le navigateur bloque.
+Vérifie les origines autorisées et que le middleware CORS est branché.
+
+\section{Exercices guidés (pour devenir autonome)}
+
+\subsection{Exercice A — Ajouter un nouvel indice}
+But : ajouter par exemple le GNDVI (Green NDVI).
+
+\begin{enumerate}
+  \item Définir la formule : $(NIR - GREEN)/(NIR + GREEN)$.
+  \item Ajouter un cas dans le service indices.
+  \item Mettre à jour la validation des valeurs possibles côté API.
+  \item Ajouter l’option côté frontend.
+\end{enumerate}
+
+\subsection{Exercice B — Presets capteurs}
+But : proposer Sentinel-2, Landsat-8/9.
+
+\begin{enumerate}
+  \item Créer un endpoint \texttt{GET /api/v1/indices/presets} qui renvoie un JSON de presets.
+  \item Côté frontend, afficher un select « capteur » et auto-remplir le band map.
+  \item Bonus : permettre la personnalisation après preset.
+\end{enumerate}
+
+\subsection{Exercice C — AOI interactive (leaflet-draw)}
+But : dessiner un polygone sur la carte et l’envoyer automatiquement.
+
+\begin{enumerate}
+  \item Installer \texttt{leaflet-draw}.
+  \item Capturer le GeoJSON dessiné.
+  \item L’envoyer au backend dans \texttt{aoi\_geojson}.
+  \item Gérer le CRS (simple : imposer même CRS ; robuste : reprojeter).
+\end{enumerate}
+
+\section{Annexes}
+
+\subsection{Commandes utiles}
+
+\paragraph{Tester l’API health (PowerShell).}
+
+\begin{lstlisting}[language=bash,caption={Invoke-RestMethod /health}]
+irm http://127.0.0.1:8000/health
+\end{lstlisting}
+
+\paragraph{Tester l’endpoint indices avec curl (exemple).}
+
+\begin{lstlisting}[language=bash,caption={Exemple curl multipart}]
+curl -X POST "http://127.0.0.1:8000/api/v1/indices/stats" \
+  -F "file=@C:/path/to/raster.tif" \
+  -F "index=ndvi" \
+  -F "band_map_json={\"red\":4,\"nir\":5}"
+\end{lstlisting}
+
+\subsection{Règles d’or}
+
+\begin{itemize}
+  \item Commence minimal (health endpoint), puis itère.
+  \item Isoler la logique métier dans des services.
+  \item Ajouter des scripts root pour éviter les erreurs de dossier.
+  \item Traiter nodata/NaN dès le début.
+  \item Toujours tester à la main avec un fichier connu.
+\end{itemize}
+
+\end{document}
